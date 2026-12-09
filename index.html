@@ -70,7 +70,7 @@ button:disabled{opacity:.5}
 <div class="card"><div class="st" id="status">Cargando Python…</div><input type="file" id="file" accept=".csv,.txt,.xlsx,.xls,.xlsm,.pdf" disabled style="margin-top:8px"></div>
 <div id="cfg" class="card hid"><div class="st" id="info"></div><div class="sc" id="prev"></div>
 <div class="g" style="margin-top:12px"><div><label>Variable dependiente (precio)</label><select id="dep"></select></div>
-<div><label>&nbsp;</label><label style="color:var(--fg)"><input type="checkbox" id="logy" checked> Usar ln(precio)</label></div></div>
+<div><label>&nbsp;</label><label style="color:var(--fg)"><input type="checkbox" id="logy"> Usar ln(precio)</label></div></div>
 <label style="margin-top:12px">Hiperparámetros</label><div class="g" id="hp"></div>
 <label style="margin-top:12px">Variables explicativas</label><div class="chk" id="xs"></div>
 <p style="margin:8px 0"><button class="alt" id="all">Marcar todas</button> <button class="alt" id="none">Desmarcar</button></p>
@@ -330,6 +330,29 @@ def pdp(v):
     lines = [("rgba(120,120,120,.35)", list(zip(g, C[:, i])), 1, False) for i in ic] + [(CL, list(zip(g, C.mean(1))), 3.5, False)]
     return ssvg([], lines, v, ST["dep"], False) + "<p class='cap'><b style='color:" + CL + "'>━</b> dependencia parcial (promedio) · líneas grises: curvas ICE de inmuebles individuales. Las demás variables conservan sus valores observados.</p>"
 
+def calib():
+    from sklearn.model_selection import train_test_split
+    from sklearn.linear_model import LinearRegression
+    from sklearn.ensemble import RandomForestRegressor
+    import xgboost as xgb
+    X = ST["X"]; y = np.asarray(ST.get("Pz", ST["y"]), float); n = len(y)
+    mods = [("Regresión lineal", lambda: LinearRegression()),
+        ("Random Forest", lambda: RandomForestRegressor(n_estimators=150, min_samples_leaf=3, max_features=0.5, n_jobs=1, random_state=1)),
+        ("XGBoost", lambda: xgb.XGBRegressor(n_estimators=300, max_depth=4, learning_rate=.05, subsample=.8, colsample_bytree=.8, reg_lambda=1, tree_method="hist", n_jobs=1, random_state=1, verbosity=0))]
+    tr, te = train_test_split(np.arange(n), test_size=0.2, random_state=42)
+    idx = np.random.default_rng(1).permutation(n); fold = np.arange(n) % 5
+    med = np.median(X, 0).reshape(1, -1); rows = []
+    def m3(a, p):
+        e = a - p
+        return [fmt(1 - (e ** 2).sum() / ((a - a.mean()) ** 2).sum(), 4), fmt(np.abs(e).mean(), 2), fmt(math.sqrt((e ** 2).mean()), 2)]
+    for nom, mk_ in mods:
+        h = mk_().fit(X[tr], y[tr]).predict(X[te]); oof = np.zeros(n)
+        for f in range(5):
+            a, b = idx[fold != f], idx[fold == f]; oof[b] = mk_().fit(X[a], y[a]).predict(X[b])
+        rows.append([nom] + m3(y[te], h) + m3(y, oof) + [fmt(float(mk_().fit(X, y).predict(med)[0]), 2)])
+    return ("<h3>Calibración (protocolo común, sin logaritmo)</h3><p>n = %d. 80/20 con semilla 42 y 5 pliegues con semilla 1. Estimación en las medianas.</p>" % n
+        + tbl(["Modelo", "R² 80/20", "MAE 80/20", "RMSE 80/20", "R² 5 pliegues", "MAE 5 pliegues", "RMSE 5 pliegues", "Estimación"], rows))
+
 def s_report(cfg):
     global CSV_OUT
     S = ST; xs = S["xs"]; Pz = S["Pz"]; n = S["n"]; k = len(xs); eo = back(S["oof"]); el = (np.exp(np.clip(S["lo"], -50, 50)) * S["sml"]) if S["lg"] else S["lo"]
@@ -355,7 +378,7 @@ def s_report(cfg):
              + "<h4>Efecto de una variable sobre el valor</h4><div class='np'><label>Variable</label><select id='gv'>" + "".join(f"<option>{v}</option>" for v in xs) + "</select></div><div id='g1'>" + pdp(top) + "</div>")
     H.append("<p class='note'>Con ln(precio), los valores se retransforman con exp(ŷ) multiplicado por un factor de suavizado de Duan calculado con los residuos fuera de muestra (" + fmt(S["sm"], 4) + ").</p>" if S["lg"] else "")
     CSV_OUT = pd.DataFrame({"Fila": [fmt(i + 1, 0) for i in range(n)], S["dep"]: [fa(v) for v in Pz], "Estimado_" + SHORT: [fa(v) for v in eo], "Estimado_MCO": [fa(v) for v in el]}).to_csv(sep=";", index=False)
-    return "".join(H)
+    return "".join(H) + calib()
 
 def meta(): return json.dumps(dict(xs=ST["xs"], med=[fa(float(v)) for v in np.median(ST["X"], 0)], top=ST["xs"][int(np.argmax(ST["pi"]))]))
 
@@ -402,7 +425,7 @@ $("mbtn").onclick=()=>{$("mv").classList.add("on");show(0)};$("mx").onclick=()=>
 document.addEventListener("keydown",e=>{if($("mv").classList.contains("on")&&(e.ctrlKey||e.metaKey)&&"scpau".includes(e.key.toLowerCase()))e.preventDefault();if(e.key==="Escape")$("mv").classList.remove("on");});
 </script>
 <script>
-const PARAMS=[["n", "Número de árboles", "150"], ["depth", "Profundidad máxima (0 = sin límite)", "0"], ["leaf", "Mínimo de observaciones por hoja", "3"], ["mf", "Fracción de variables por partición", "0,5"]],PKGS=["numpy","pandas","scipy","micropip","scikit-learn"];
+const PARAMS=[["n", "Número de árboles", "150"], ["depth", "Profundidad máxima (0 = sin límite)", "0"], ["leaf", "Mínimo de observaciones por hoja", "3"], ["mf", "Fracción de variables por partición", "0,5"]],PKGS=["numpy","pandas","scipy","micropip","scikit-learn","xgboost"];
 let py,cols=[];
 $("hp").innerHTML=PARAMS.map(p=>`<div><label>${p[1]}</label><input type="text" id="hp_${p[0]}" value="${p[2]}"></div>`).join("");
 (async()=>{py=await loadPyodide();await py.loadPackage(PKGS);py.runPython(document.getElementById("py").textContent);
