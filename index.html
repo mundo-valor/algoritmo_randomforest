@@ -54,7 +54,7 @@ select,input[type=text]{width:100%;padding:7px;border:1px solid var(--line);bord
 #herramienta h3{font-size:19px;margin:26px 0 6px}#herramienta h4{font:600 15px Inter,sans-serif;margin:14px 0 4px}#herramienta td,#herramienta th{text-align:right;white-space:nowrap}#herramienta td:first-child,#herramienta th:first-child{text-align:left}
 button:disabled{opacity:.5}
 .flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}.flow span{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font:600 14px Inter,sans-serif}.flow i{color:var(--ac2);font-style:normal}
-@media print{body *{display:none!important}}
+
 .cap{font:12px Inter,sans-serif;color:var(--mut);margin-top:4px}#out svg{max-width:100%;height:auto}#out h4{font:600 15px Inter,sans-serif;margin:14px 0 4px}.notice{border-left:4px solid var(--ac2);background:var(--card);padding:10px 14px;margin:12px 0;font-size:14px}
 </style>
 </head>
@@ -205,7 +205,7 @@ def mtab(names, r, tot=None):
 
 ALGO = "Random Forest"; SHORT = "RandomForest"
 from sklearn.ensemble import RandomForestRegressor
-def make(P, seed=1):
+def make(P, seed=42):
     return RandomForestRegressor(n_estimators=int(P["n"]), max_depth=None if P["depth"] <= 0 else int(P["depth"]), min_samples_leaf=int(P["leaf"]), max_features=float(P["mf"]), n_jobs=1, random_state=seed)
 def nat_imp(m, X, y): return m.feature_importances_
 def info(m):
@@ -285,7 +285,7 @@ def lin(Xa, ya, Xb):
     A = np.column_stack([np.ones(len(Xa)), Xa]); b = np.linalg.lstsq(A, ya, rcond=None)[0]; return np.column_stack([np.ones(len(Xb)), Xb]) @ b, b
 
 def s_cv(cfg):
-    X, y = ST["X"], ST["y"]; n = len(y); idx = np.random.default_rng(1).permutation(n); fold = np.arange(n) % 5
+    X, y = ST["X"], ST["y"]; n = len(y); idx = np.random.default_rng(42).permutation(n); fold = np.arange(n) % 5
     oof = np.zeros(n); lo = np.zeros(n); ms = []; tt = []
     for f in range(5):
         te, tr = idx[fold == f], idx[fold != f]; t0 = time.perf_counter(); m = make(ST["P"]); m.fit(X[tr], y[tr]); tt.append(time.perf_counter() - t0)
@@ -306,13 +306,13 @@ def s_fit(cfg):
     ST.update(model=m, tfit=tf, tpred=tp, size=msize(m), inf=info(m), ob=lin(X, y, X[:1])[1]); return ""
 
 def s_scale(cfg):
-    X, y = ST["X"], ST["y"]; n = len(y); idx = np.random.default_rng(3).permutation(n); rows = []
+    X, y = ST["X"], ST["y"]; n = len(y); idx = np.random.default_rng(42).permutation(n); rows = []
     for f in (.25, .5, .75):
         k = max(int(n * f), 30); t0 = time.perf_counter(); make(ST["P"]).fit(X[idx[:k]], y[idx[:k]]); rows.append((k, time.perf_counter() - t0))
     rows.append((n, ST["tfit"])); ST["scale"] = rows; return ""
 
 def s_imp(cfg):
-    X, y, xs = ST["X"], ST["y"], ST["xs"]; k = len(xs); rng = np.random.default_rng(5); pi = np.zeros(k); cnt = 0
+    X, y, xs = ST["X"], ST["y"], ST["xs"]; k = len(xs); rng = np.random.default_rng(42); pi = np.zeros(k); cnt = 0
     for m, te in ST["cvm"]:
         base = math.sqrt(np.mean((y[te] - m.predict(X[te])) ** 2))
         for j in range(k):
@@ -337,10 +337,10 @@ def calib():
     import xgboost as xgb
     X = ST["X"]; y = np.asarray(ST.get("Pz", ST["y"]), float); n = len(y)
     mods = [("Regresión lineal", lambda: LinearRegression()),
-        ("Random Forest", lambda: RandomForestRegressor(n_estimators=150, min_samples_leaf=3, max_features=0.5, n_jobs=1, random_state=1)),
-        ("XGBoost", lambda: xgb.XGBRegressor(n_estimators=300, max_depth=4, learning_rate=.05, subsample=.8, colsample_bytree=.8, reg_lambda=1, tree_method="hist", n_jobs=1, random_state=1, verbosity=0))]
+        ("Random Forest", lambda: RandomForestRegressor(n_estimators=150, min_samples_leaf=3, max_features=0.5, n_jobs=1, random_state=42)),
+        ("XGBoost", lambda: xgb.XGBRegressor(n_estimators=300, max_depth=4, learning_rate=.05, subsample=.8, colsample_bytree=.8, reg_lambda=1, tree_method="hist", n_jobs=1, random_state=42, verbosity=0))]
     tr, te = train_test_split(np.arange(n), test_size=0.2, random_state=42)
-    idx = np.random.default_rng(1).permutation(n); fold = np.arange(n) % 5
+    idx = np.random.default_rng(42).permutation(n); fold = np.arange(n) % 5
     med = np.median(X, 0).reshape(1, -1); rows = []
     def m3(a, p):
         e = a - p
@@ -355,12 +355,24 @@ def calib():
 
 def s_report(cfg):
     global CSV_OUT
+    from sklearn.model_selection import train_test_split
     S = ST; xs = S["xs"]; Pz = S["Pz"]; n = S["n"]; k = len(xs); eo = back(S["oof"]); el = (np.exp(np.clip(S["lo"], -50, 50)) * S["sml"]) if S["lg"] else S["lo"]
     pin = back(S["model"].predict(S["X"])); mi = mets(Pz, pin); mc = mets(Pz, eo); ml = mets(Pz, el)
+    # Evaluacion homogenea Test 20% (random_state=42)
+    tr, te = train_test_split(np.arange(n), test_size=0.2, random_state=42)
+    m_ho = make(S["P"], seed=42).fit(S["X"][tr], S["y"][tr])
+    p_ho = m_ho.predict(S["X"][te])
+    l_ho = lin(S["X"][tr], S["y"][tr], S["X"][te])[0]
+    if S["lg"]:
+        p_ho = np.exp(np.clip(p_ho, -50, 50)) * S["sm"]
+        l_ho = np.exp(np.clip(l_ho, -50, 50)) * S["sml"]
+    mho_xgb = mets(Pz[te], p_ho); mho_mco = mets(Pz[te], l_ho)
     r2i, r2c = r2f(Pz, pin), r2f(Pz, eo); r2l = r2f(Pz, el); inf = S["inf"]; tf = S["cvt"]; ra = Pz / eo; qlo, qhi = [float(v) for v in np.quantile(ra, [.1, .9])]
     S.update(ql=qlo, qh=qhi, eo=eo)
-    H = [f"<h3>1. Muestra y configuración</h3><p><b>{ALGO}</b> · n = <b>{fmt(n,0)}</b> · {fmt(k,0)} variables explicativas · dependiente: {'ln(' + S['dep'] + ')' if S['lg'] else S['dep']} · hiperparámetros: " + ", ".join(f"{S['PL'].get(a, a)} = {fv(b)}" for a, b in S["P"].items()) + "</p>"]
-    H.append("<h3>2. Resultados: poder predictivo</h3><h4>Validación cruzada de 5 pliegues (fuera de muestra)</h4>" + tbl(HDR, [[ALGO] + mc, ["MCO (referencia lineal)"] + ml]) + "<h4>Ajuste dentro de la muestra</h4>" + tbl(HDR, [[ALGO] + mi])
+    H = [f"<h3>1. Muestra y configuración (Contrato Técnico Único · semilla=42)</h3><p><b>{ALGO}</b> · n = <b>{fmt(n,0)}</b> · {fmt(k,0)} variables explicativas · dependiente: {'ln(' + S['dep'] + ')' if S['lg'] else S['dep']} · hiperparámetros: " + ", ".join(f"{S['PL'].get(a, a)} = {fv(b)}" for a, b in S["P"].items()) + "</p>"]
+    H.append("<h3>2. Resultados: poder predictivo</h3><h4>Validación cruzada de 5 pliegues (fuera de muestra · seed=42)</h4>" + tbl(HDR, [[ALGO] + mc, ["MCO (referencia lineal)"] + ml])
+             + f"<h4>Muestra de prueba reservada 80/20 (n_test = {len(te)} · random_state=42)</h4>" + tbl(HDR, [[ALGO] + mho_xgb, ["MCO (referencia lineal)"] + mho_mco])
+             + "<h4>Ajuste dentro de la muestra</h4>" + tbl(HDR, [[ALGO] + mi])
              + f"<p class='rec'>Brecha de sobreajuste: R² {fmt(r2i,3)} en muestra frente a {fmt(r2c,3)} fuera de muestra (diferencia {fmt(r2i-r2c,3)}). Frente a MCO, el R² fuera de muestra {'mejora' if r2c > r2l else 'no mejora'} en {fmt(abs(r2c-r2l),3)}.</p>"
              + "<h4>Valores estimados contra observados (fuera de muestra)</h4>" + ssvg(list(zip(Pz[sub(n)], eo[sub(n)])), [], "Valor observado (UM)", "Valor estimado (UM)", True) + "<p class='cap'>Línea discontinua: estimado = observado. Cada punto se estimó con un modelo que no vio ese inmueble.</p>")
     sc = S["scale"]; mo = ["Unidades"]
